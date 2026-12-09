@@ -2,9 +2,14 @@ name: BMS Ticket Checker
 
 on:
   schedule:
-    # Every 30 minutes
-    - cron: '*/30 * * * *'
+    # Every 5 minutes (GitHub's minimum; scheduled runs may start late)
+    - cron: '*/5 * * * *'
   workflow_dispatch:  # Manual trigger button
+
+# Never run two checks at once (they would race on bms_state.json)
+concurrency:
+  group: bms-checker
+  cancel-in-progress: false
 
 jobs:
   check-tickets:
@@ -30,10 +35,13 @@ jobs:
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           RESEND_TO_EMAIL: ${{ secrets.RESEND_TO_EMAIL }}
           RESEND_FROM_EMAIL: ${{ secrets.RESEND_FROM_EMAIL }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          NTFY_TOKEN: ${{ secrets.NTFY_TOKEN }}
           BMS_URL: ${{ vars.BMS_URL }}
           BMS_DATES: ${{ vars.BMS_DATES }}
           BMS_THEATRE: ${{ vars.BMS_THEATRE }}
           BMS_TIME: ${{ vars.BMS_TIME }}
+          BMS_SCREEN_FILTER: ${{ vars.BMS_SCREEN_FILTER }}
         run: uv run main.py
 
       - name: Commit updated state
@@ -41,4 +49,8 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add bms_state.json
-          git diff --cached --quiet || (git commit -m "chore: update bms_state.json [skip ci]" && git push)
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: update bms_state.json [skip ci]"
+            git pull --rebase origin "${GITHUB_REF_NAME}"
+            git push
+          fi
