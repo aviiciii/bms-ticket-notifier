@@ -7,9 +7,11 @@ import sys
 import tempfile
 from dataclasses import dataclass, field
 from datetime import datetime
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 import requests
+from curl_cffi import requests as cffi_requests
+from curl_cffi.requests.exceptions import RequestException as CurlRequestException
 
 
 BMS_URL = os.getenv(
@@ -25,7 +27,7 @@ TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "").strip()
 
 STATE_FILE = "bms_alert_state.json"
 API_URL = (
-    "https://in.bookmyshow.com/api/movies-data/v4/"
+    "https://in.bookmyshow.com/api/movies-data/v5/"
     "showtimes-by-event/primary-dynamic"
 )
 
@@ -53,7 +55,7 @@ REGION_MAP = {
 @dataclass
 class Category:
     name: str
-    price: str
+    price: str | None
     status: str
 
 
@@ -104,6 +106,8 @@ def fetch_bms(event_code, date_code, region_code, region_slug,
         "sec-ch-ua-mobile": "?0",
         "sec-ch-ua-platform": '"macOS"',
         "x-app-code": "WEB",
+        "x-platform": "WEB",
+        "x-platform-code": "WEB",
         "x-region-code": region_code,
         "x-region-slug": region_slug,
         "x-geohash": geohash,
@@ -112,7 +116,10 @@ def fetch_bms(event_code, date_code, region_code, region_slug,
         "x-location-selection": "manual",
     }
     params = {
-        "eventCode": event_code,
+        "etCodes": event_code,
+        "appCode": "WEB",
+        "language": parse_qs(urlparse(BMS_URL).query).get("language", [""])[0],
+        "refEventCode": event_code,
         "dateCode": date_code,
         "isDesktop": "true",
         "regionCode": region_code,
@@ -124,9 +131,11 @@ def fetch_bms(event_code, date_code, region_code, region_slug,
         "lon": longitude,
     }
     try:
-        response = requests.get(API_URL, headers=headers, params=params,
-                                timeout=20)
-    except requests.RequestException as exc:
+        response = cffi_requests.get(
+            API_URL, headers=headers, params=params,
+            impersonate="chrome", timeout=20,
+        )
+    except CurlRequestException as exc:
         raise RuntimeError("BookMyShow request failed") from exc
 
     if response.status_code != 200:
@@ -154,7 +163,12 @@ def parse_shows(payload, requested_date):
                 if card.get("type") != "venue-card":
                     continue
                 venue_data = card.get("additionalData", {})
-                for showtime in card.get("showtimes", []):
+                section_showtimes = [
+                    showtime
+                    for section in card.get("showtimesSections", [])
+                    for showtime in section.get("showtimes", [])
+                ]
+                for showtime in section_showtimes + card.get("showtimes", []):
                     additional = showtime.get("additionalData", {})
                     date_code = str(
                         additional.get("showDateCode", "")
@@ -172,8 +186,18 @@ def parse_shows(payload, requested_date):
                     for category in additional.get("categories", []):
                         categories.append(Category(
                             name=str(category.get("priceDesc", "")),
-                            price=str(category.get("curPrice", "0")),
+                            price=(
+                                str(category["curPrice"])
+                                if category.get("curPrice") is not None
+                                else None
+                            ),
                             status=str(category.get("availStatus", "")),
+                        ))
+                    if not categories and additional.get("availStatus") is not None:
+                        categories.append(Category(
+                            name="Tickets",
+                            price=None,
+                            status=str(additional["availStatus"]),
                         ))
                     shows.append(Show(
                         venue_code=str(venue_data.get("venueCode", "")),
@@ -232,7 +256,8 @@ def build_alert_text(shows):
     ]
     for show in shows:
         categories = [
-            f"{category.name}: ₹{category.price} "
+            f"{category.name}"
+            f"{f': ₹{category.price}' if category.price is not None else ''} "
             f"({AVAIL_STATUS_MAP.get(category.status, ('UNKNOWN', ''))[0]})"
             for category in show.categories
         ]

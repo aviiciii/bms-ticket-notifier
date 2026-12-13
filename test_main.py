@@ -1,8 +1,13 @@
 import unittest
+from unittest.mock import patch
+
+from curl_cffi.requests.exceptions import Timeout
 
 from main import (
     Category,
     Show,
+    build_alert_text,
+    fetch_bms,
     find_bookable_target_shows,
     parse_bms_url,
     parse_shows,
@@ -97,6 +102,66 @@ class FindBookableTargetShowsTests(unittest.TestCase):
         )
 
         self.assertEqual(parse_bms_url(url), ("ET00526287", "chennai"))
+
+    def test_v5_section_show_status_is_bookable_without_fake_price(self):
+        payload = {
+            "data": {"showtimeWidgets": [{
+                "type": "groupList",
+                "data": [{
+                    "type": "venueGroup",
+                    "data": [{
+                        "type": "venue-card",
+                        "additionalData": {
+                            "venueCode": "RAKK",
+                            "venueName": "Rakki Cinemas",
+                        },
+                        "showtimesSections": [{
+                            "showtimes": [
+                                {"title": "07:20 PM", "additionalData": {
+                                    "availStatus": "3",
+                                    "showDateCode": "20261217",
+                                }},
+                                {"title": "10:00 PM", "additionalData": {
+                                    "availStatus": "0",
+                                    "showDateCode": "20261217",
+                                }},
+                            ],
+                        }],
+                    }],
+                }],
+            }]},
+        }
+
+        shows = parse_shows(payload, "20261217")
+        matches = find_bookable_target_shows(shows, "RAKK", "20261217")
+
+        self.assertEqual([show.time for show in matches], ["07:20 PM"])
+        self.assertIsNone(matches[0].categories[0].price)
+        alert = build_alert_text(matches)
+        self.assertIn("Tickets (AVAILABLE)", alert)
+        self.assertNotIn("₹0", alert)
+
+    @patch("main.cffi_requests.get")
+    def test_request_uses_v5_parameters_and_browser_tls(self, get):
+        get.return_value.status_code = 200
+        get.return_value.json.return_value = {"data": {}}
+
+        fetch_bms("ET00526287", "20261217", "CHEN", "chennai",
+                  "13.056", "80.206", "tf3")
+
+        args, kwargs = get.call_args
+        self.assertIn("/v5/", args[0])
+        self.assertEqual(kwargs["impersonate"], "chrome")
+        self.assertEqual(kwargs["params"]["etCodes"], "ET00526287")
+        self.assertEqual(kwargs["params"]["refEventCode"], "ET00526287")
+        self.assertEqual(kwargs["params"]["language"], "english")
+        self.assertEqual(kwargs["params"]["dateCode"], "20261217")
+
+    @patch("main.cffi_requests.get", side_effect=Timeout("timed out"))
+    def test_request_surfaces_curl_timeout(self, get):
+        with self.assertRaisesRegex(RuntimeError, "BookMyShow request failed"):
+            fetch_bms("ET00526287", "20261217", "CHEN", "chennai",
+                      "13.056", "80.206", "tf3")
 
 
 if __name__ == "__main__":

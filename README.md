@@ -36,7 +36,8 @@ again, reset that file to `{}` and push the change.
 If a run fails, check its log under **Actions**. API errors are reported as
 failures rather than being treated as an indication that tickets are not open.
 BookMyShow's showtime endpoint is unofficial and may change or reject automated
-requests.
+requests. The v5 endpoint may not provide ticket prices, so the alert omits
+prices when they are unavailable.
 
 ## Local development
 
