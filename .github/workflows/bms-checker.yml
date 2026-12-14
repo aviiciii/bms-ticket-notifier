@@ -2,9 +2,12 @@ name: BMS Ticket Checker
 
 on:
   schedule:
-    # Every 30 minutes
-    - cron: '*/30 * * * *'
-  workflow_dispatch:  # Manual trigger button
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: bms-ticket-checker
+  cancel-in-progress: false
 
 jobs:
   check-tickets:
@@ -25,20 +28,18 @@ jobs:
       - name: Install dependencies
         run: uv sync --frozen
 
-      - name: Run checker
+      - name: Check BookMyShow and alert on Telegram
         env:
-          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
-          RESEND_TO_EMAIL: ${{ secrets.RESEND_TO_EMAIL }}
-          RESEND_FROM_EMAIL: ${{ secrets.RESEND_FROM_EMAIL }}
-          BMS_URL: ${{ vars.BMS_URL }}
-          BMS_DATES: ${{ vars.BMS_DATES }}
-          BMS_THEATRE: ${{ vars.BMS_THEATRE }}
-          BMS_TIME: ${{ vars.BMS_TIME }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          BMS_URL: 'https://in.bookmyshow.com/movies/chennai/avengers-doomsday/buytickets/ET00526287/20261217?etCodes=*&language=english&refEventCode=ET00526287'
+          BMS_DATE: '20261217'
+          BMS_THEATRE_CODE: RAKK
         run: uv run main.py
 
-      - name: Commit updated state
+      - name: Commit notification state
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add bms_state.json
-          git diff --cached --quiet || (git commit -m "chore: update bms_state.json [skip ci]" && git push)
+          git add bms_alert_state.json
+          git diff --cached --quiet || (git commit -m "chore: record BMS alert state [skip ci]" && git push)
